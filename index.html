@@ -89,6 +89,7 @@
       <button class="tab-btn" data-tab="tab-aportes">📜 Movimientos</button>
       <button class="tab-btn" data-tab="tab-presupuestos">📊 Presupuestos</button>
       <button class="tab-btn" data-tab="tab-cheques">🧾 Cheques</button>
+      <button class="tab-btn" data-tab="tab-cuotas">🏦 Cuotas BBVA</button>
       <button class="tab-btn" data-tab="tab-graficos">📈 Gráficos</button>
     </div>
 
@@ -258,6 +259,29 @@
           </div>
           <div id="caja-cheques-total" style="font-size:1.1rem; font-weight:700; color:var(--text-main); font-family:'Outfit',sans-serif;">$ 0 ARS</div>
           <div id="caja-cheques-detalle" style="font-size:0.8rem; color:var(--text-muted); margin-top:6px;"></div>
+        </div>
+
+        <!-- Cuotas del crédito BBVA (control de pago) -->
+        <div id="caja-cuotas-card" style="margin-top: 16px; background: rgba(14, 165, 233, 0.06); border: 1px solid rgba(14, 165, 233, 0.3); border-radius: 14px; padding: 16px; cursor:pointer;" title="Ver el detalle en la pestaña Cuotas BBVA">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <div style="font-size:0.95rem; font-weight:700; color:#38bdf8;">🏦 Cuotas Crédito BBVA</div>
+            <span style="font-size:0.68rem; background:rgba(14,165,233,0.2); color:#38bdf8; padding:1px 6px; border-radius:6px; font-weight:600;">🔍 Ver cuotas</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+            <div>
+              <div style="font-size:0.75rem; color:var(--text-muted);">Pagado</div>
+              <div id="caja-cuotas-pagado" style="font-size:1.1rem; font-weight:700; color:var(--success); font-family:'Outfit',sans-serif;">$ 0</div>
+            </div>
+            <div>
+              <div style="font-size:0.75rem; color:var(--text-muted);">Vencido sin pagar</div>
+              <div id="caja-cuotas-deuda" style="font-size:1.1rem; font-weight:700; color:#f87171; font-family:'Outfit',sans-serif;">$ 0</div>
+            </div>
+            <div>
+              <div style="font-size:0.75rem; color:var(--text-muted);">Resta del crédito</div>
+              <div id="caja-cuotas-resta" style="font-size:1.1rem; font-weight:700; color:var(--text-main); font-family:'Outfit',sans-serif;">$ 0</div>
+            </div>
+          </div>
+          <div id="caja-cuotas-detalle" style="font-size:0.8rem; color:var(--text-muted); margin-top:8px;"></div>
         </div>
 
         <!-- Total gastado en obra (socios + créditos) -->
@@ -675,6 +699,24 @@
       </section>
     </div>
 
+    <!-- ================= TAB: CUOTAS DEL CRÉDITO BBVA ================= -->
+    <div id="tab-cuotas" class="tab-content hidden">
+      <section class="global-summary-card" style="background: linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0%, rgba(22, 30, 49, 0.7) 100%); border-color: rgba(14, 165, 233, 0.3);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:10px;">
+          <h2 style="font-size:1.25rem; font-weight:600;">🏦 Cuotas del Crédito BBVA</h2>
+          <span style="font-size:0.78rem; color:var(--text-muted);">Vencen el 30 de cada mes · Solo control, no cuenta como aporte</span>
+        </div>
+        <div id="cuotas-resumen" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-top:12px;"></div>
+      </section>
+
+      <section class="history-section">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; font-size:0.75rem; color:var(--text-muted); margin-bottom:12px;">
+          <span>🟢 Pagada a término</span><span>🟡 Pagada tarde</span><span>🔴 Vencida sin pagar</span><span>⚪ Por vencer</span>
+        </div>
+        <div id="cuotas-grilla" style="display:flex; flex-direction:column; gap:12px;"></div>
+      </section>
+    </div>
+
     <!-- ================= TAB 7: GRÁFICOS E INDICADORES ================= -->
     <div id="tab-graficos" class="tab-content hidden">
       <!-- TARJETAS KPI (SIN PROMEDIO DE SOCIO) -->
@@ -1028,6 +1070,35 @@
         <div class="modal-footer">
           <button class="btn btn-secondary modal-close" type="button">Cancelar</button>
           <button class="btn" type="submit" id="ch-submit-btn">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PAGO DE CUOTA BBVA -->
+  <div class="modal-overlay" id="modal-cuota">
+    <div class="modal-container" style="max-width: 420px;">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-cuota-title">Cuota</h3>
+        <button class="modal-close" type="button">&times;</button>
+      </div>
+      <form id="cuota-form">
+        <div class="modal-body">
+          <input type="hidden" id="cu-id">
+          <div id="cu-info" style="font-size:0.88rem; color:var(--text-muted); margin-bottom:12px;"></div>
+          <div class="form-group">
+            <label for="cu-importe">Importe de la cuota ($ ARS)</label>
+            <input type="number" id="cu-importe" class="text-input" style="width:100%" min="0.01" step="any" required>
+          </div>
+          <div class="form-group">
+            <label for="cu-fecha">Fecha en que pagó</label>
+            <input type="date" id="cu-fecha" class="text-input" style="width:100%">
+            <span class="form-helper">Dejala vacía si todavía no pagó.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" id="cu-impaga-btn">Marcar sin pagar</button>
+          <button class="btn" type="submit" id="cu-submit-btn">Guardar</button>
         </div>
       </form>
     </div>

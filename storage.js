@@ -263,6 +263,29 @@ class StorageAdapter {
     return true;
   }
 
+  // ================= CUOTAS BBVA =================
+
+  async getCuotasBbva() {
+    const response = await fetch(`${API_BASE}/api/cuotas-bbva`);
+    if (!response.ok) throw new Error("No se pudieron cargar las cuotas.");
+    const data = await response.json();
+    return data.cuotas || [];
+  }
+
+  async saveCuotaBbva(id, cuota) {
+    if (!this.isAdmin()) throw new Error("No autorizado.");
+    const response = await fetch(`${API_BASE}/api/cuotas-bbva/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-admin-pin': this.adminPin },
+      body: JSON.stringify(cuota)
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error || "Error al guardar la cuota.");
+    }
+    return true;
+  }
+
   // ================= CATEGORÍAS (CATEGORIES) =================
 
   // Obtiene todas las categorías desde Railway

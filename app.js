@@ -103,6 +103,13 @@ async function loadState() {
     state.cheques = state.cheques || [];
   }
 
+  try {
+    state.cuotasBbva = await window.AppStorage.getCuotasBbva();
+  } catch (e) {
+    console.error("No se pudieron cargar las cuotas BBVA:", e);
+    state.cuotasBbva = state.cuotasBbva || [];
+  }
+
   // Cargar selectores dinámicos de categorías
   renderCategories();
   
@@ -260,6 +267,7 @@ function renderAll() {
   renderPayments();
   renderCuanto();
   renderCheques();
+  renderCuotas();
   renderTransactions();
   calculateAndRenderBudgetDashboard();
   renderBudgets();
@@ -1602,6 +1610,125 @@ async function saveCheque(event) {
   }
 }
 
+// ================= CUOTAS DEL CRÉDITO BBVA =================
+// Estado de una cuota: pagada a término, pagada tarde, vencida sin pagar o por vencer
+function cuotaEstado(c) {
+  if (c.fecha_pago) {
+    const atraso = Math.round((Date.parse(c.fecha_pago) - Date.parse(c.vencimiento)) / 86400000);
+    return atraso > 0 ? { tipo: "tarde", atraso } : { tipo: "ok", atraso: 0 };
+  }
+  const dias = chequeDiasHasta(c.vencimiento);
+  return dias < 0 ? { tipo: "vencida", atraso: -dias } : { tipo: "pendiente", faltan: dias };
+}
+
+function cuotasResumen() {
+  const porSocio = {};
+  let total = 0, pagado = 0, deuda = 0;
+  (state.cuotasBbva || []).forEach(c => {
+    const s = porSocio[c.socio] = porSocio[c.socio] || { total: 0, pagado: 0, deuda: 0, atrasadas: 0, maxAtraso: 0, tarde: 0 };
+    const est = cuotaEstado(c);
+    s.total += c.importe; total += c.importe;
+    if (c.fecha_pago) { s.pagado += c.importe; pagado += c.importe; if (est.tipo === "tarde") s.tarde++; }
+    if (est.tipo === "vencida") {
+      s.deuda += c.importe; deuda += c.importe; s.atrasadas++;
+      s.maxAtraso = Math.max(s.maxAtraso, est.atraso);
+    }
+  });
+  return { porSocio, total, pagado, deuda };
+}
+
+function renderCuotas() {
+  const grilla = document.getElementById("cuotas-grilla");
+  const resumen = document.getElementById("cuotas-resumen");
+  if (!grilla || !resumen) return;
+  const cuotas = state.cuotasBbva || [];
+  const isAdmin = window.AppStorage.isAdmin();
+  const fmt = v => `$ ${formatNumber(Math.round(v))}`;
+
+  if (cuotas.length === 0) {
+    resumen.innerHTML = "";
+    grilla.innerHTML = `<div style="text-align:center; color:var(--text-muted); padding:30px 10px;">No se pudieron cargar las cuotas.</div>`;
+    return;
+  }
+
+  const res = cuotasResumen();
+  resumen.innerHTML = PARTNERS.filter(p => res.porSocio[p]).map(p => {
+    const s = res.porSocio[p];
+    const estado = s.deuda > 0
+      ? `<div style="color:#f87171; font-weight:700; margin-top:4px;">Debe ${fmt(s.deuda)}</div><div style="font-size:0.75rem; color:#fca5a5;">${s.atrasadas} cuota${s.atrasadas === 1 ? "" : "s"} vencida${s.atrasadas === 1 ? "" : "s"} · ${s.maxAtraso} día${s.maxAtraso === 1 ? "" : "s"} de atraso</div>`
+      : `<div style="color:var(--success); font-weight:700; margin-top:4px;">✅ Al día</div>`;
+    const tarde = s.tarde ? `<div style="font-size:0.72rem; color:#facc15; margin-top:2px;">${s.tarde} pagada${s.tarde === 1 ? "" : "s"} tarde</div>` : "";
+    return `<div class="sub-stat-card" style="${s.deuda > 0 ? "border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.06);" : ""}">
+      <div class="sub-stat-title">${p}</div>
+      <div style="font-size:0.8rem; color:var(--text-muted);">Pagó ${fmt(s.pagado)} de ${fmt(s.total)}</div>
+      ${estado}${tarde}
+    </div>`;
+  }).join("");
+
+  const numeros = [...new Set(cuotas.map(c => c.numero))].sort((a, b) => a - b);
+  const colores = {
+    ok: "background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35);",
+    tarde: "background:rgba(234,179,8,0.12); border:1px solid rgba(234,179,8,0.4);",
+    vencida: "background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45);",
+    pendiente: "background:rgba(255,255,255,0.03); border:1px solid var(--border-color);"
+  };
+  grilla.innerHTML = numeros.map(n => {
+    const delMes = PARTNERS.map(p => cuotas.find(c => c.numero === n && c.socio === p)).filter(Boolean);
+    const venc = delMes[0].vencimiento;
+    const totalMes = delMes.reduce((s, c) => s + c.importe, 0);
+    const pagadoMes = delMes.filter(c => c.fecha_pago).reduce((s, c) => s + c.importe, 0);
+    const celdas = delMes.map(c => {
+      const est = cuotaEstado(c);
+      let txt;
+      if (est.tipo === "ok") txt = `🟢 Pagó ${formatDate(c.fecha_pago)}`;
+      else if (est.tipo === "tarde") txt = `🟡 Pagó ${formatDate(c.fecha_pago)} · ${est.atraso} día${est.atraso === 1 ? "" : "s"} tarde`;
+      else if (est.tipo === "vencida") txt = `🔴 Sin pagar · ${est.atraso} día${est.atraso === 1 ? "" : "s"} de atraso`;
+      else txt = est.faltan === 0 ? "⚪ Vence hoy" : `⚪ Faltan ${est.faltan} día${est.faltan === 1 ? "" : "s"}`;
+      const click = isAdmin ? `onclick="editCuota('${c.id}')" style="cursor:pointer; ${colores[est.tipo]} border-radius:10px; padding:8px 10px;"` : `style="${colores[est.tipo]} border-radius:10px; padding:8px 10px;"`;
+      return `<div ${click}>
+        <div style="display:flex; justify-content:space-between; gap:6px; font-size:0.85rem;"><strong>${c.socio}</strong><span style="font-family:'Outfit',sans-serif; font-weight:700;">${fmt(c.importe)}</span></div>
+        <div style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">${txt}</div>
+      </div>`;
+    }).join("");
+    return `<div class="mobile-tx-card" style="gap:8px;">
+      <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; align-items:baseline;">
+        <div style="font-weight:700;">Cuota ${n} <span style="font-weight:400; color:var(--text-muted); font-size:0.85rem;">· vence ${formatDate(venc)}</span></div>
+        <div style="font-size:0.82rem; color:var(--text-muted);">Total ${fmt(totalMes)} · cobrado ${fmt(pagadoMes)}</div>
+      </div>
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:8px;">${celdas}</div>
+    </div>`;
+  }).join("");
+}
+
+window.editCuota = function(id) {
+  if (!window.AppStorage.isAdmin()) return;
+  const c = (state.cuotasBbva || []).find(x => x.id === id);
+  if (!c) return;
+  document.getElementById("cu-id").value = c.id;
+  document.getElementById("modal-cuota-title").textContent = `Cuota ${c.numero} · ${c.socio}`;
+  document.getElementById("cu-info").textContent = `Vence el ${formatDate(c.vencimiento)}`;
+  document.getElementById("cu-importe").value = c.importe;
+  document.getElementById("cu-fecha").value = c.fecha_pago || chequeHoyISO();
+  openModal("modal-cuota");
+};
+
+async function saveCuota(fechaPago) {
+  const id = document.getElementById("cu-id").value;
+  const importe = parseFloat(document.getElementById("cu-importe").value);
+  if (!importe || importe <= 0) return alert("Ingresá un importe válido.");
+  const btn = document.getElementById("cu-submit-btn");
+  btn.classList.add("loading");
+  try {
+    await window.AppStorage.saveCuotaBbva(id, { importe, fecha_pago: fechaPago || null });
+    closeModal("modal-cuota");
+    await loadState();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    btn.classList.remove("loading");
+  }
+}
+
 // Proveedores de un ítem presupuestado: se guardan en el mismo campo `provider`, separados por " / "
 function splitProviders(text) {
   return (text || "").split("/").map(p => p.trim()).filter(Boolean);
@@ -2520,6 +2647,13 @@ function initEventListeners() {
     });
   });
 
+  const cajaCuotasCard = document.getElementById("caja-cuotas-card");
+  if (cajaCuotasCard) cajaCuotasCard.addEventListener("click", () => switchTab("tab-cuotas"));
+  const cuotaForm = document.getElementById("cuota-form");
+  if (cuotaForm) cuotaForm.addEventListener("submit", e => { e.preventDefault(); saveCuota(document.getElementById("cu-fecha").value); });
+  const cuImpaga = document.getElementById("cu-impaga-btn");
+  if (cuImpaga) cuImpaga.addEventListener("click", () => saveCuota(null));
+
   const cajaChequesCard = document.getElementById("caja-cheques-card");
   if (cajaChequesCard) cajaChequesCard.addEventListener("click", () => switchTab("tab-cheques"));
 
@@ -2678,6 +2812,18 @@ function renderCaja() {
     ).join("");
   }
   setTxt('caja-total-gastado', `$ ${formatNumber(Math.round(totalGastadoARS))} ARS`);
+
+  // Cuotas del crédito BBVA
+  const cu = cuotasResumen();
+  setTxt('caja-cuotas-pagado', `$ ${formatNumber(Math.round(cu.pagado))}`);
+  setTxt('caja-cuotas-deuda', `$ ${formatNumber(Math.round(cu.deuda))}`);
+  setTxt('caja-cuotas-resta', `$ ${formatNumber(Math.round(cu.total - cu.pagado))}`);
+  const deudores = PARTNERS.filter(p => cu.porSocio[p] && cu.porSocio[p].deuda > 0);
+  setTxt('caja-cuotas-detalle', (state.cuotasBbva || []).length === 0
+    ? 'Sin cuotas cargadas.'
+    : deudores.length
+      ? 'Deben: ' + deudores.map(p => `${p} $ ${formatNumber(Math.round(cu.porSocio[p].deuda))}`).join(' · ')
+      : '✅ Todos al día');
 
   // Cheques emitidos
   const cheques = state.cheques || [];
