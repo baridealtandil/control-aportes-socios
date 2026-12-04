@@ -263,6 +263,20 @@ class StorageAdapter {
     return true;
   }
 
+  async setChequeCobertura(id, mov_id) {
+    if (!this.isAdmin()) throw new Error("No autorizado.");
+    const response = await fetch(`${API_BASE}/api/cheques/${id}/cobertura`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-admin-pin': this.adminPin },
+      body: JSON.stringify({ mov_id })
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error || "Error al guardar la cobertura del cheque.");
+    }
+    return true;
+  }
+
   // ================= CUOTAS BBVA =================
 
   async getCuotasBbva() {

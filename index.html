@@ -670,14 +670,19 @@
         </div>
         <div class="sub-stats-row" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
           <div class="sub-stat-card" style="background:rgba(234,179,8,0.08); border-color:rgba(234,179,8,0.25);">
-            <div class="sub-stat-title" style="color:#facc15;">⏳ Pendientes de pago</div>
+            <div class="sub-stat-title" style="color:#facc15;">⏳ Sin cubrir</div>
             <div class="sub-stat-val" id="cheques-pendiente">$ 0</div>
             <div id="cheques-pendiente-n" style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;"></div>
           </div>
           <div class="sub-stat-card" style="background:rgba(239,68,68,0.08); border-color:rgba(239,68,68,0.25);">
-            <div class="sub-stat-title" style="color:#f87171;">📅 Vencen en los próximos 7 días</div>
+            <div class="sub-stat-title" style="color:#f87171;">📅 Sin cubrir, vencen en 7 días o ya vencidos</div>
             <div class="sub-stat-val" id="cheques-semana">$ 0</div>
             <div id="cheques-semana-n" style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;"></div>
+          </div>
+          <div class="sub-stat-card" style="background:rgba(16,185,129,0.08); border-color:rgba(16,185,129,0.25);">
+            <div class="sub-stat-title" style="color:#34d399;">🟢 Cubiertos</div>
+            <div class="sub-stat-val" id="cheques-cubierto">$ 0</div>
+            <div id="cheques-cubierto-n" style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;"></div>
           </div>
           <div class="sub-stat-card">
             <div class="sub-stat-title">Σ Total emitido</div>
@@ -691,8 +696,8 @@
         <div class="history-filters" style="margin-bottom:14px;">
           <select id="filter-cheques-estado" class="select-input">
             <option value="">Todos los cheques</option>
-            <option value="pendiente">Solo pendientes</option>
-            <option value="cumplido">Solo con fecha de pago cumplida</option>
+            <option value="pendiente">Solo sin cubrir</option>
+            <option value="cubierto">Solo cubiertos</option>
           </select>
         </div>
         <div id="cheques-list" style="display:flex; flex-direction:column; gap:10px;"></div>
@@ -1070,6 +1075,49 @@
         <div class="modal-footer">
           <button class="btn btn-secondary modal-close" type="button">Cancelar</button>
           <button class="btn" type="submit" id="ch-submit-btn">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CUBRIR CHEQUE -->
+  <div class="modal-overlay" id="modal-cubrir">
+    <div class="modal-container" style="max-width: 440px;">
+      <div class="modal-header">
+        <h3 class="modal-title">Cubrir cheque</h3>
+        <button class="modal-close" type="button">&times;</button>
+      </div>
+      <form id="cubrir-form">
+        <div class="modal-body">
+          <input type="hidden" id="cb-id">
+          <div id="cb-resumen" style="font-size:0.9rem; margin-bottom:12px; color:var(--text-muted);"></div>
+          <div class="form-group">
+            <label for="cb-origen">¿Con qué dinero se pagó?</label>
+            <select id="cb-origen" class="text-input" style="width:100%" required>
+              <option value="">Elegí de dónde salió la plata…</option>
+              <option value="Franco">👤 Aporte de Franco</option>
+              <option value="David">👤 Aporte de David</option>
+              <option value="Gabriel">👤 Aporte de Gabriel</option>
+              <option value="Sandra">👤 Aporte de Sandra</option>
+              <option value="Sociedad (Crédito)">🏛️ Crédito Sociedad</option>
+              <option value="Crédito BBVA">🏦 Crédito BBVA</option>
+            </select>
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="cb-fecha">Fecha en que se cubrió</label>
+              <input type="date" id="cb-fecha" class="text-input" style="width:100%" required>
+            </div>
+            <div class="form-group">
+              <label for="cb-rate">Dólar del día</label>
+              <input type="number" id="cb-rate" class="text-input" style="width:100%" min="1" step="any" required>
+            </div>
+          </div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">Se anota como gasto en Movimientos y se descuenta de esa caja.</div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary modal-close" type="button">Cancelar</button>
+          <button class="btn" type="submit" id="cb-submit-btn">Marcar cubierto</button>
         </div>
       </form>
     </div>

@@ -1483,6 +1483,12 @@ function chequeDiasHasta(fechaISO) {
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000);
 }
 
+// Gasto (movimiento) con el que se cubrió un cheque, o null si todavía no se cubrió
+function chequeMovimiento(c) {
+  if (!c || !c.mov_id) return null;
+  return state.transactions.find(t => t.id === c.mov_id) || null;
+}
+
 function renderCheques() {
   const list = document.getElementById("cheques-list");
   if (!list) return;
@@ -1491,28 +1497,30 @@ function renderCheques() {
   const btnAdd = document.getElementById("btn-add-cheque");
   if (btnAdd) btnAdd.classList.toggle("hidden", !isAdmin);
 
-  let pendiente = 0, nPend = 0, semana = 0, nSemana = 0, total = 0;
+  let pendiente = 0, nPend = 0, urgente = 0, nUrg = 0, cubierto = 0, nCub = 0, total = 0;
   cheques.forEach(c => {
-    const dias = chequeDiasHasta(c.fecha_pago);
     total += c.importe;
-    if (dias >= 0) { pendiente += c.importe; nPend++; }
-    if (dias >= 0 && dias <= 7) { semana += c.importe; nSemana++; }
+    if (chequeMovimiento(c)) { cubierto += c.importe; nCub++; return; }
+    pendiente += c.importe; nPend++;
+    if (chequeDiasHasta(c.fecha_pago) <= 7) { urgente += c.importe; nUrg++; }
   });
   const fmt = v => `$ ${formatNumber(Math.round(v))}`;
   const plural = (n, s) => `${n} ${s}${n === 1 ? "" : "s"}`;
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt("cheques-pendiente", fmt(pendiente));
   setTxt("cheques-pendiente-n", plural(nPend, "cheque"));
-  setTxt("cheques-semana", fmt(semana));
-  setTxt("cheques-semana-n", plural(nSemana, "cheque"));
+  setTxt("cheques-semana", fmt(urgente));
+  setTxt("cheques-semana-n", plural(nUrg, "cheque"));
+  setTxt("cheques-cubierto", fmt(cubierto));
+  setTxt("cheques-cubierto-n", plural(nCub, "cheque"));
   setTxt("cheques-total", fmt(total));
   setTxt("cheques-total-n", plural(cheques.length, "cheque"));
 
   const filtro = document.getElementById("filter-cheques-estado")?.value || "";
   const visibles = cheques.filter(c => {
-    const dias = chequeDiasHasta(c.fecha_pago);
-    if (filtro === "pendiente" && dias < 0) return false;
-    if (filtro === "cumplido" && dias >= 0) return false;
+    const cub = !!chequeMovimiento(c);
+    if (filtro === "pendiente" && cub) return false;
+    if (filtro === "cubierto" && !cub) return false;
     if (state.searchQuery) {
       return matchesSearch(`${c.destinatario} ${c.nota} ${c.importe}`, state.searchQuery);
     }
@@ -1525,20 +1533,25 @@ function renderCheques() {
   }
 
   list.innerHTML = visibles.map(c => {
+    const mov = chequeMovimiento(c);
     const dias = chequeDiasHasta(c.fecha_pago);
     let estado;
-    if (dias < 0) estado = `<span style="background:rgba(148,163,184,0.15); color:#cbd5e1; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:600;">✔ Fecha de pago cumplida</span>`;
+    if (mov) estado = `<span style="background:rgba(16,185,129,0.15); color:#34d399; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:600;">🟢 Cubierto el ${formatDate(mov.date)}</span>`;
+    else if (dias < 0) estado = `<span style="background:rgba(239,68,68,0.18); color:#f87171; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:600;">⚠ Venció hace ${-dias} día${dias === -1 ? "" : "s"} sin cubrir</span>`;
     else if (dias === 0) estado = `<span style="background:rgba(239,68,68,0.18); color:#f87171; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:600;">⚠ Se paga hoy</span>`;
     else if (dias <= 7) estado = `<span style="background:rgba(239,68,68,0.12); color:#fca5a5; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:600;">📅 Faltan ${dias} día${dias === 1 ? "" : "s"}</span>`;
     else estado = `<span style="background:rgba(234,179,8,0.12); color:#facc15; padding:2px 8px; border-radius:12px; font-size:0.75rem; font-weight:600;">⏳ Faltan ${dias} días</span>`;
     const acciones = isAdmin
-      ? `<div style="display:flex; gap:6px;"><button class="btn btn-secondary btn-small" onclick="editCheque('${c.id}')">Editar</button><button class="btn btn-danger btn-small" onclick="deleteCheque('${c.id}')">Borrar</button></div>`
+      ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">${mov
+          ? `<button class="btn btn-secondary btn-small" onclick="descubrirCheque('${c.id}')">Desmarcar</button>`
+          : `<button class="btn btn-small" onclick="openCubrirModal('${c.id}')">💵 Marcar cubierto</button>`}<button class="btn btn-secondary btn-small" onclick="editCheque('${c.id}')">Editar</button><button class="btn btn-danger btn-small" onclick="deleteCheque('${c.id}')">Borrar</button></div>`
       : "";
     return `
       <div class="mobile-tx-card" style="display:flex; flex-direction:row; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
         <div style="min-width:180px; flex:1;">
           <div style="font-weight:700; font-size:1rem;">${escapeAttr(c.destinatario)}</div>
           <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Emitido ${formatDate(c.fecha_emision)} · Se paga <strong style="color:var(--text-main);">${formatDate(c.fecha_pago)}</strong></div>
+          ${mov ? `<div style="font-size:0.8rem; margin-top:4px;">Pagado con ${origenBadgeHtml(mov)}</div>` : ""}
           ${c.nota ? `<div style="font-size:0.78rem; color:var(--text-muted); font-style:italic; margin-top:2px;">💬 ${escapeAttr(c.nota)}</div>` : ""}
         </div>
         <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
@@ -1549,6 +1562,77 @@ function renderCheques() {
       </div>`;
   }).join("");
 }
+
+window.openCubrirModal = function(id) {
+  if (!window.AppStorage.isAdmin()) return;
+  const c = (state.cheques || []).find(x => x.id === id);
+  if (!c) return;
+  document.getElementById("cb-id").value = c.id;
+  document.getElementById("cb-resumen").innerHTML = `Cheque a <strong style="color:var(--text-main);">${escapeAttr(c.destinatario)}</strong> por <strong style="color:var(--text-main);">$ ${formatNumber(Math.round(c.importe))}</strong>`;
+  document.getElementById("cb-origen").value = "";
+  const hoy = chequeHoyISO();
+  document.getElementById("cb-fecha").value = c.fecha_pago <= hoy ? c.fecha_pago : hoy;
+  document.getElementById("cb-rate").value = state.dolarBlue.promedio ? Math.round(state.dolarBlue.promedio) : "";
+  openModal("modal-cubrir");
+};
+
+async function cubrirCheque(event) {
+  event.preventDefault();
+  if (!window.AppStorage.isAdmin()) return alert("No tienes permisos de administrador.");
+  const c = (state.cheques || []).find(x => x.id === document.getElementById("cb-id").value);
+  if (!c) return;
+  if (chequeMovimiento(c)) return alert("Este cheque ya figura cubierto.");
+  const origen = document.getElementById("cb-origen").value;
+  const date = document.getElementById("cb-fecha").value;
+  const rate = parseFloat(document.getElementById("cb-rate").value);
+  if (!origen) return alert("Elegí con qué dinero se pagó.");
+  if (!date) return alert("Completá la fecha.");
+  if (!rate || rate <= 0) return alert("Ingresá la cotización del dólar.");
+
+  const btn = document.getElementById("cb-submit-btn");
+  btn.classList.add("loading");
+  try {
+    const movId = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 11);
+    await window.AppStorage.addTransaction({
+      id: movId,
+      partner: origen,
+      currency: "ARS",
+      amount: c.importe,
+      rate,
+      concept: `Cheque a ${c.destinatario}`,
+      provider: c.destinatario,
+      phase: "General",
+      comments: `Cobertura de cheque (emitido ${formatDate(c.fecha_emision)}, pago ${formatDate(c.fecha_pago)})${c.nota ? " · " + c.nota : ""}`,
+      is_expense: true,
+      date,
+      budget_id: null
+    });
+    await window.AppStorage.setChequeCobertura(c.id, movId);
+    closeModal("modal-cubrir");
+    await loadState();
+  } catch (e) {
+    alert(e.message);
+    await loadState();
+  } finally {
+    btn.classList.remove("loading");
+  }
+}
+
+window.descubrirCheque = async function(id) {
+  if (!window.AppStorage.isAdmin()) return;
+  const c = (state.cheques || []).find(x => x.id === id);
+  const mov = chequeMovimiento(c);
+  if (!mov) return;
+  if (!confirm(`¿Desmarcar el cheque a ${c.destinatario}? Se quita el gasto de $ ${formatNumber(Math.round(c.importe))} de Movimientos y la plata vuelve a la caja de origen.`)) return;
+  try {
+    await window.AppStorage.setChequeCobertura(c.id, null);
+    await window.AppStorage.deleteTransaction(mov.id);
+    await loadState();
+  } catch (e) {
+    alert(e.message);
+    await loadState();
+  }
+};
 
 function openChequeModal(c) {
   document.getElementById("modal-cheque-title").textContent = c ? "Editar Cheque" : "Nuevo Cheque";
@@ -1571,6 +1655,7 @@ window.deleteCheque = async function(id) {
   if (!window.AppStorage.isAdmin()) return;
   const c = (state.cheques || []).find(x => x.id === id);
   if (!c) return;
+  if (chequeMovimiento(c)) return alert("Este cheque está cubierto. Primero tocá \"Desmarcar\" para sacar el gasto de Movimientos.");
   if (!confirm(`¿Borrar el cheque de $ ${formatNumber(Math.round(c.importe))} a ${c.destinatario}?`)) return;
   try {
     await window.AppStorage.deleteCheque(id);
@@ -1596,6 +1681,10 @@ async function saveCheque(event) {
   if (!cheque.fecha_emision || !cheque.fecha_pago) return alert("Completá las dos fechas.");
   if (!cheque.destinatario) return alert("Completá el destinatario.");
   if (cheque.fecha_pago < cheque.fecha_emision) return alert("La fecha de pago no puede ser anterior a la de emisión.");
+  const previo = id ? (state.cheques || []).find(x => x.id === id) : null;
+  if (previo && chequeMovimiento(previo) && Math.abs(previo.importe - cheque.importe) > 0.001) {
+    return alert("Este cheque ya está cubierto. Para cambiar el importe primero tocá \"Desmarcar\".");
+  }
 
   const btn = document.getElementById("ch-submit-btn");
   btn.classList.add("loading");
@@ -2662,6 +2751,8 @@ function initEventListeners() {
   if (btnAddCheque) btnAddCheque.addEventListener("click", () => openChequeModal(null));
   const chequeForm = document.getElementById("cheque-form");
   if (chequeForm) chequeForm.addEventListener("submit", saveCheque);
+  const cubrirForm = document.getElementById("cubrir-form");
+  if (cubrirForm) cubrirForm.addEventListener("submit", cubrirCheque);
   const filterCheques = document.getElementById("filter-cheques-estado");
   if (filterCheques) filterCheques.addEventListener("change", renderCheques);
 
@@ -2828,11 +2919,12 @@ function renderCaja() {
   // Cheques emitidos
   const cheques = state.cheques || [];
   const chequesTotal = cheques.reduce((s, c) => s + c.importe, 0);
-  const pendientes = cheques.filter(c => chequeDiasHasta(c.fecha_pago) >= 0);
+  const pendientes = cheques.filter(c => !chequeMovimiento(c));
   const chequesPend = pendientes.reduce((s, c) => s + c.importe, 0);
+  const nCub = cheques.length - pendientes.length;
   setTxt('caja-cheques-total', `$ ${formatNumber(Math.round(chequesTotal))} ARS`);
   setTxt('caja-cheques-detalle', cheques.length
-    ? `${cheques.length} cheque${cheques.length === 1 ? "" : "s"} · Pendiente de pago: $ ${formatNumber(Math.round(chequesPend))} (${pendientes.length})`
+    ? `${cheques.length} cheque${cheques.length === 1 ? "" : "s"} · 🟢 Cubiertos: $ ${formatNumber(Math.round(chequesTotal - chequesPend))} (${nCub}) · ⏳ Sin cubrir: $ ${formatNumber(Math.round(chequesPend))} (${pendientes.length})`
     : 'Todavía no se cargó ningún cheque.');
   setTxt('caja-total-gastado-desglose', `👥 Socios $ ${formatNumber(Math.round(sociosPagadoARS))} + 🏛️ Sociedad $ ${formatNumber(Math.round(sociedadPagadoARS))} + 🏦 BBVA $ ${formatNumber(Math.round(bbvaUsedARS))}`);
 
