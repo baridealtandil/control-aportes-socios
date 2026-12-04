@@ -3,8 +3,8 @@
 // Estrategia: Network First con fallback a caché
 // ============================================================
 
-const CACHE_NAME = 'paca-bar-v59';
-const STATIC_CACHE = 'paca-bar-static-v59';
+const CACHE_NAME = 'paca-bar-v60';
+const STATIC_CACHE = 'paca-bar-static-v60';
 
 // Recursos estáticos que se cachean al instalar
 const STATIC_ASSETS = [

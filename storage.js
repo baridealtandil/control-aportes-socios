@@ -263,12 +263,12 @@ class StorageAdapter {
     return true;
   }
 
-  async setChequeCobertura(id, mov_id) {
+  async setChequeCobertura(id, mov_ids) {
     if (!this.isAdmin()) throw new Error("No autorizado.");
     const response = await fetch(`${API_BASE}/api/cheques/${id}/cobertura`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'x-admin-pin': this.adminPin },
-      body: JSON.stringify({ mov_id })
+      body: JSON.stringify({ mov_ids: Array.isArray(mov_ids) ? mov_ids : (mov_ids ? [mov_ids] : []) })
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));

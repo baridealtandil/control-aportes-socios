@@ -1092,16 +1092,13 @@
           <input type="hidden" id="cb-id">
           <div id="cb-resumen" style="font-size:0.9rem; margin-bottom:12px; color:var(--text-muted);"></div>
           <div class="form-group">
-            <label for="cb-origen">¿Con qué dinero se pagó?</label>
-            <select id="cb-origen" class="text-input" style="width:100%" required>
-              <option value="">Elegí de dónde salió la plata…</option>
-              <option value="Franco">👤 Aporte de Franco</option>
-              <option value="David">👤 Aporte de David</option>
-              <option value="Gabriel">👤 Aporte de Gabriel</option>
-              <option value="Sandra">👤 Aporte de Sandra</option>
-              <option value="Sociedad (Crédito)">🏛️ Crédito Sociedad</option>
-              <option value="Crédito BBVA">🏦 Crédito BBVA</option>
-            </select>
+            <label>¿Con qué dinero se pagó? <span style="font-weight:400; color:var(--text-muted);">(poné cuánto puso cada uno)</span></label>
+            <div id="cb-reparto" style="display:flex; flex-direction:column; gap:6px;"></div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+              <button type="button" class="btn btn-secondary btn-small" id="cb-iguales">➗ Partes iguales entre los socios marcados</button>
+              <button type="button" class="btn btn-secondary btn-small" id="cb-limpiar">Limpiar</button>
+            </div>
+            <div id="cb-asignado" style="font-size:0.85rem; margin-top:8px; font-weight:600;"></div>
           </div>
           <div class="form-row-2">
             <div class="form-group">
@@ -1113,7 +1110,7 @@
               <input type="number" id="cb-rate" class="text-input" style="width:100%" min="1" step="any" required>
             </div>
           </div>
-          <div style="font-size:0.78rem; color:var(--text-muted);">Se anota como gasto en Movimientos y se descuenta de esa caja.</div>
+          <div style="font-size:0.78rem; color:var(--text-muted);">Se anota un gasto en Movimientos por cada caja y se descuenta de cada una. Tocá el nombre para cargarle lo que falta.</div>
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary modal-close" type="button">Cancelar</button>

@@ -1483,11 +1483,19 @@ function chequeDiasHasta(fechaISO) {
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000);
 }
 
-// Gasto (movimiento) con el que se cubrió un cheque, o null si todavía no se cubrió
-function chequeMovimiento(c) {
-  if (!c || !c.mov_id) return null;
-  return state.transactions.find(t => t.id === c.mov_id) || null;
+// Gastos (movimientos) con los que se cubrió un cheque; vacío si todavía no se cubrió
+function chequeMovimientos(c) {
+  if (!c) return [];
+  const ids = (c.mov_ids && c.mov_ids.length) ? c.mov_ids : (c.mov_id ? [c.mov_id] : []);
+  return ids.map(id => state.transactions.find(t => t.id === id)).filter(Boolean);
 }
+function chequeMovimiento(c) {
+  return chequeMovimientos(c)[0] || null;
+}
+const CHEQUE_ORIGENES = [
+  ["Franco", "👤 Franco"], ["David", "👤 David"], ["Gabriel", "👤 Gabriel"], ["Sandra", "👤 Sandra"],
+  [SOCIEDAD, "🏛️ Crédito Sociedad"], [BBVA, "🏦 Crédito BBVA"]
+];
 
 function renderCheques() {
   const list = document.getElementById("cheques-list");
@@ -1551,7 +1559,7 @@ function renderCheques() {
         <div style="min-width:180px; flex:1;">
           <div style="font-weight:700; font-size:1rem;">${escapeAttr(c.destinatario)}</div>
           <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Emitido ${formatDate(c.fecha_emision)} · Se paga <strong style="color:var(--text-main);">${formatDate(c.fecha_pago)}</strong></div>
-          ${mov ? `<div style="font-size:0.8rem; margin-top:4px;">Pagado con ${origenBadgeHtml(mov)}</div>` : ""}
+          ${mov ? `<div style="font-size:0.8rem; margin-top:4px; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">Pagado con ${chequeMovimientos(c).map(m => `${origenBadgeHtml(m)}${chequeMovimientos(c).length > 1 ? ` <span style="color:var(--text-muted);">$ ${formatNumber(Math.round(m.amount))}</span>` : ""}`).join(" ")}</div>` : ""}
           ${c.nota ? `<div style="font-size:0.78rem; color:var(--text-muted); font-style:italic; margin-top:2px;">💬 ${escapeAttr(c.nota)}</div>` : ""}
         </div>
         <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
@@ -1569,12 +1577,66 @@ window.openCubrirModal = function(id) {
   if (!c) return;
   document.getElementById("cb-id").value = c.id;
   document.getElementById("cb-resumen").innerHTML = `Cheque a <strong style="color:var(--text-main);">${escapeAttr(c.destinatario)}</strong> por <strong style="color:var(--text-main);">$ ${formatNumber(Math.round(c.importe))}</strong>`;
-  document.getElementById("cb-origen").value = "";
+  document.getElementById("cb-reparto").innerHTML = CHEQUE_ORIGENES.map(([val, label]) => `
+    <div style="display:flex; gap:8px; align-items:center;">
+      <button type="button" class="btn btn-secondary btn-small cb-fill" data-origen="${escapeAttr(val)}" style="flex:0 0 150px; justify-content:flex-start;">${label}</button>
+      <input type="number" class="text-input cb-monto" data-origen="${escapeAttr(val)}" min="0" step="any" placeholder="$ 0" style="flex:1; min-width:0;">
+    </div>`).join("");
+  document.getElementById("cb-reparto").dataset.total = c.importe;
+  actualizarRepartoCheque();
   const hoy = chequeHoyISO();
   document.getElementById("cb-fecha").value = c.fecha_pago <= hoy ? c.fecha_pago : hoy;
   document.getElementById("cb-rate").value = state.dolarBlue.promedio ? Math.round(state.dolarBlue.promedio) : "";
   openModal("modal-cubrir");
 };
+
+function repartoCheque() {
+  return Array.from(document.querySelectorAll("#cb-reparto .cb-monto"))
+    .map(i => [i.dataset.origen, parseFloat(i.value) || 0])
+    .filter(([, m]) => m > 0);
+}
+
+function actualizarRepartoCheque() {
+  const total = parseFloat(document.getElementById("cb-reparto").dataset.total) || 0;
+  const asignado = repartoCheque().reduce((s, [, m]) => s + m, 0);
+  const falta = Math.round((total - asignado) * 100) / 100;
+  const el = document.getElementById("cb-asignado");
+  if (Math.abs(falta) < 0.01) { el.style.color = "#34d399"; el.textContent = `✅ Asignado $ ${formatNumber(Math.round(asignado))} de $ ${formatNumber(Math.round(total))}`; }
+  else if (falta > 0) { el.style.color = "#facc15"; el.textContent = `Asignado $ ${formatNumber(Math.round(asignado))} de $ ${formatNumber(Math.round(total))} · Falta $ ${formatNumber(falta)}`; }
+  else { el.style.color = "#f87171"; el.textContent = `Asignado $ ${formatNumber(Math.round(asignado))} · Te pasaste $ ${formatNumber(-falta)}`; }
+}
+
+function initRepartoCheque() {
+  const cont = document.getElementById("cb-reparto");
+  if (!cont) return;
+  cont.addEventListener("input", actualizarRepartoCheque);
+  cont.addEventListener("click", e => {
+    const b = e.target.closest(".cb-fill");
+    if (!b) return;
+    const input = cont.querySelector(`.cb-monto[data-origen="${CSS.escape(b.dataset.origen)}"]`);
+    const total = parseFloat(cont.dataset.total) || 0;
+    const otros = repartoCheque().filter(([o]) => o !== b.dataset.origen).reduce((s, [, m]) => s + m, 0);
+    const resto = Math.round((total - otros) * 100) / 100;
+    input.value = resto > 0 ? resto : "";
+    actualizarRepartoCheque();
+  });
+  document.getElementById("cb-iguales").addEventListener("click", () => {
+    const total = parseFloat(cont.dataset.total) || 0;
+    const inputs = Array.from(cont.querySelectorAll(".cb-monto")).filter(i => PARTNERS.includes(i.dataset.origen));
+    let marcados = inputs.filter(i => (parseFloat(i.value) || 0) > 0);
+    if (marcados.length === 0) marcados = inputs;
+    cont.querySelectorAll(".cb-monto").forEach(i => { i.value = ""; });
+    const parte = Math.floor((total / marcados.length) * 100) / 100;
+    marcados.forEach((i, k) => {
+      i.value = k === marcados.length - 1 ? Math.round((total - parte * (marcados.length - 1)) * 100) / 100 : parte;
+    });
+    actualizarRepartoCheque();
+  });
+  document.getElementById("cb-limpiar").addEventListener("click", () => {
+    cont.querySelectorAll(".cb-monto").forEach(i => { i.value = ""; });
+    actualizarRepartoCheque();
+  });
+}
 
 async function cubrirCheque(event) {
   event.preventDefault();
@@ -1582,35 +1644,45 @@ async function cubrirCheque(event) {
   const c = (state.cheques || []).find(x => x.id === document.getElementById("cb-id").value);
   if (!c) return;
   if (chequeMovimiento(c)) return alert("Este cheque ya figura cubierto.");
-  const origen = document.getElementById("cb-origen").value;
+  const reparto = repartoCheque();
   const date = document.getElementById("cb-fecha").value;
   const rate = parseFloat(document.getElementById("cb-rate").value);
-  if (!origen) return alert("Elegí con qué dinero se pagó.");
+  if (reparto.length === 0) return alert("Poné cuánto puso cada uno.");
+  const asignado = reparto.reduce((s, [, m]) => s + m, 0);
+  if (Math.abs(asignado - c.importe) >= 0.01) {
+    return alert(`Lo repartido ($ ${formatNumber(asignado)}) tiene que dar igual al importe del cheque ($ ${formatNumber(c.importe)}).`);
+  }
   if (!date) return alert("Completá la fecha.");
   if (!rate || rate <= 0) return alert("Ingresá la cotización del dólar.");
 
   const btn = document.getElementById("cb-submit-btn");
   btn.classList.add("loading");
+  const creados = [];
   try {
-    const movId = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 11);
-    await window.AppStorage.addTransaction({
-      id: movId,
-      partner: origen,
-      currency: "ARS",
-      amount: c.importe,
-      rate,
-      concept: `Cheque a ${c.destinatario}`,
-      provider: c.destinatario,
-      phase: "General",
-      comments: `Cobertura de cheque (emitido ${formatDate(c.fecha_emision)}, pago ${formatDate(c.fecha_pago)})${c.nota ? " · " + c.nota : ""}`,
-      is_expense: true,
-      date,
-      budget_id: null
-    });
-    await window.AppStorage.setChequeCobertura(c.id, movId);
+    for (const [origen, monto] of reparto) {
+      const movId = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 11);
+      await window.AppStorage.addTransaction({
+        id: movId,
+        partner: origen,
+        currency: "ARS",
+        amount: monto,
+        rate,
+        concept: `Cheque a ${c.destinatario}`,
+        provider: c.destinatario,
+        phase: "General",
+        comments: `Cobertura de cheque de $ ${formatNumber(c.importe)} (emitido ${formatDate(c.fecha_emision)}, pago ${formatDate(c.fecha_pago)})${c.nota ? " · " + c.nota : ""}`,
+        is_expense: true,
+        date,
+        budget_id: null
+      });
+      creados.push(movId);
+    }
+    await window.AppStorage.setChequeCobertura(c.id, creados);
     closeModal("modal-cubrir");
     await loadState();
   } catch (e) {
+    // Si algo falló a mitad de camino, deshacer los gastos ya creados para no dejar nada suelto
+    for (const id of creados) { try { await window.AppStorage.deleteTransaction(id); } catch (_) {} }
     alert(e.message);
     await loadState();
   } finally {
@@ -1621,12 +1693,12 @@ async function cubrirCheque(event) {
 window.descubrirCheque = async function(id) {
   if (!window.AppStorage.isAdmin()) return;
   const c = (state.cheques || []).find(x => x.id === id);
-  const mov = chequeMovimiento(c);
-  if (!mov) return;
-  if (!confirm(`¿Desmarcar el cheque a ${c.destinatario}? Se quita el gasto de $ ${formatNumber(Math.round(c.importe))} de Movimientos y la plata vuelve a la caja de origen.`)) return;
+  const movs = chequeMovimientos(c);
+  if (!movs.length) return;
+  if (!confirm(`¿Desmarcar el cheque a ${c.destinatario}? Se quita${movs.length > 1 ? `n los ${movs.length} gastos` : " el gasto"} de $ ${formatNumber(Math.round(c.importe))} de Movimientos y la plata vuelve a su caja.`)) return;
   try {
-    await window.AppStorage.setChequeCobertura(c.id, null);
-    await window.AppStorage.deleteTransaction(mov.id);
+    await window.AppStorage.setChequeCobertura(c.id, []);
+    for (const m of movs) await window.AppStorage.deleteTransaction(m.id);
     await loadState();
   } catch (e) {
     alert(e.message);
@@ -2753,6 +2825,7 @@ function initEventListeners() {
   if (chequeForm) chequeForm.addEventListener("submit", saveCheque);
   const cubrirForm = document.getElementById("cubrir-form");
   if (cubrirForm) cubrirForm.addEventListener("submit", cubrirCheque);
+  initRepartoCheque();
   const filterCheques = document.getElementById("filter-cheques-estado");
   if (filterCheques) filterCheques.addEventListener("change", renderCheques);
 
