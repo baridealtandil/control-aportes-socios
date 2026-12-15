@@ -549,7 +549,7 @@ function openCreditOutputsModal() {
     }
   });
 
-  const availableCreditARS = Math.max(totalCreditARS - usedCreditARS, 0);
+  const availableCreditARS = Math.max(totalCreditARS - usedCreditARS - (cuotasPagosPorPozo()[SOCIEDAD] || 0), 0);
 
   modalSummary.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -1843,6 +1843,12 @@ function renderCuotas() {
       let txt;
       if (est.tipo === "ok") txt = `🟢 Pagó ${formatDate(c.fecha_pago)}`;
       else if (est.tipo === "tarde") txt = `🟡 Pagó ${formatDate(c.fecha_pago)} · ${est.atraso} día${est.atraso === 1 ? "" : "s"} tarde`;
+      if (c.fecha_pago) {
+        const pz = (c.pagos || []);
+        txt += pz.length
+          ? `<div style="margin-top:2px;">💼 ${pz.map(p => pz.length > 1 ? `${cuotaOrigenLabel(p.origen)} ${fmt(p.monto)}` : cuotaOrigenLabel(p.origen)).join(" · ")}</div>`
+          : `<div style="margin-top:2px; color:#facc15;">💼 Falta indicar de qué pozo salió</div>`;
+      }
       else if (est.tipo === "vencida") txt = `🔴 Sin pagar · ${est.atraso} día${est.atraso === 1 ? "" : "s"} de atraso`;
       else txt = est.faltan === 0 ? "⚪ Vence hoy" : `⚪ Faltan ${est.faltan} día${est.faltan === 1 ? "" : "s"}`;
       const click = isAdmin ? `onclick="editCuota('${c.id}')" style="cursor:pointer; ${colores[est.tipo]} border-radius:10px; padding:8px 10px;"` : `style="${colores[est.tipo]} border-radius:10px; padding:8px 10px;"`;
@@ -1870,17 +1876,107 @@ window.editCuota = function(id) {
   document.getElementById("cu-info").textContent = `Vence el ${formatDate(c.vencimiento)}`;
   document.getElementById("cu-importe").value = c.importe;
   document.getElementById("cu-fecha").value = c.fecha_pago || chequeHoyISO();
+  const cont = document.getElementById("cu-reparto");
+  const previos = {};
+  (c.pagos || []).forEach(p => { previos[p.origen] = (previos[p.origen] || 0) + p.monto; });
+  const saldos = state.saldosPozo || {};
+  cont.innerHTML = CUOTA_ORIGENES.map(([val, label]) => {
+    let saldoHtml = "";
+    if (val !== CUOTA_BOLSILLO && saldos[val] !== undefined) {
+      const saldo = saldos[val] + (c.fecha_pago ? (previos[val] || 0) : 0);
+      saldoHtml = `<div class="cu-saldo" data-saldo="${saldo}" style="font-size:0.7rem; font-weight:400; margin-top:2px; color:${saldo > 0 ? "var(--text-muted)" : "#f87171"};">Saldo $ ${formatNumber(Math.round(saldo))}</div>`;
+    }
+    return `
+    <div style="display:flex; gap:8px; align-items:center;">
+      <button type="button" class="btn btn-secondary btn-small cu-fill" data-origen="${escapeAttr(val)}" style="flex:0 0 170px; justify-content:flex-start; text-align:left; white-space:normal; flex-direction:column; align-items:flex-start;">${label}${saldoHtml}</button>
+      <input type="number" class="text-input cu-monto" data-origen="${escapeAttr(val)}" min="0" step="any" placeholder="$ 0" style="flex:1; min-width:0;" value="${previos[val] || ""}">
+    </div>`;
+  }).join("");
+  actualizarRepartoCuota();
   openModal("modal-cuota");
 };
+
+// Pozos de donde puede salir la plata de una cuota BBVA
+const CUOTA_BOLSILLO = "Bolsillo propio";
+const CUOTA_ORIGENES = [
+  [CUOTA_BOLSILLO, "👛 Bolsillo propio (no sale de Caja)"],
+  ["Franco", "👤 Caja de Franco"], ["David", "👤 Caja de David"], ["Gabriel", "👤 Caja de Gabriel"], ["Sandra", "👤 Caja de Sandra"],
+  [SOCIEDAD, "🏛️ Crédito Sociedad"], [BBVA, "🏦 Crédito BBVA"]
+];
+function cuotaOrigenLabel(o) {
+  const f = CUOTA_ORIGENES.find(([v]) => v === o);
+  return f ? f[1].replace(" (no sale de Caja)", "") : o;
+}
+
+function repartoCuota() {
+  return Array.from(document.querySelectorAll("#cu-reparto .cu-monto"))
+    .map(i => ({ origen: i.dataset.origen, monto: parseFloat(i.value) || 0 }))
+    .filter(p => p.monto > 0);
+}
+
+function actualizarRepartoCuota() {
+  const total = parseFloat(document.getElementById("cu-importe").value) || 0;
+  const asignado = repartoCuota().reduce((s, p) => s + p.monto, 0);
+  const falta = Math.round((total - asignado) * 100) / 100;
+  const el = document.getElementById("cu-asignado");
+  if (Math.abs(falta) < 0.01) { el.style.color = "#34d399"; el.textContent = `✅ Asignado $ ${formatNumber(Math.round(asignado))}`; }
+  else if (falta > 0) { el.style.color = "#facc15"; el.textContent = `Asignado $ ${formatNumber(Math.round(asignado))} · Falta $ ${formatNumber(falta)}`; }
+  else { el.style.color = "#f87171"; el.textContent = `Te pasaste $ ${formatNumber(-falta)}`; }
+  // Avisar si algún pozo no tiene saldo suficiente
+  const cortos = repartoCuota().filter(p => {
+    const sEl = document.querySelector(`#cu-reparto .cu-fill[data-origen="${CSS.escape(p.origen)}"] .cu-saldo`);
+    return sEl && p.monto > parseFloat(sEl.dataset.saldo) + 0.01;
+  }).map(p => cuotaOrigenLabel(p.origen));
+  if (cortos.length) el.textContent += ` · ⚠ No alcanza el saldo de ${cortos.join(", ")}`;
+}
+
+function initRepartoCuota() {
+  const cont = document.getElementById("cu-reparto");
+  if (!cont) return;
+  cont.addEventListener("input", actualizarRepartoCuota);
+  document.getElementById("cu-importe").addEventListener("input", actualizarRepartoCuota);
+  cont.addEventListener("click", e => {
+    const b = e.target.closest(".cu-fill");
+    if (!b) return;
+    const input = cont.querySelector(`.cu-monto[data-origen="${CSS.escape(b.dataset.origen)}"]`);
+    const total = parseFloat(document.getElementById("cu-importe").value) || 0;
+    const otros = repartoCuota().filter(p => p.origen !== b.dataset.origen).reduce((s, p) => s + p.monto, 0);
+    const resto = Math.round((total - otros) * 100) / 100;
+    input.value = resto > 0 ? resto : "";
+    actualizarRepartoCuota();
+  });
+  document.getElementById("cu-limpiar").addEventListener("click", () => {
+    cont.querySelectorAll(".cu-monto").forEach(i => { i.value = ""; });
+    actualizarRepartoCuota();
+  });
+}
+
+// Total pagado de cuotas por pozo: { origen: monto }
+function cuotasPagosPorPozo() {
+  const por = {};
+  (state.cuotasBbva || []).forEach(c => {
+    if (!c.fecha_pago) return;
+    (c.pagos || []).forEach(p => { por[p.origen] = (por[p.origen] || 0) + p.monto; });
+  });
+  return por;
+}
 
 async function saveCuota(fechaPago) {
   const id = document.getElementById("cu-id").value;
   const importe = parseFloat(document.getElementById("cu-importe").value);
   if (!importe || importe <= 0) return alert("Ingresá un importe válido.");
+  const pagos = fechaPago ? repartoCuota() : [];
+  if (fechaPago) {
+    if (pagos.length === 0) return alert("Indicá de qué pozo salió la plata.");
+    const asignado = pagos.reduce((s, p) => s + p.monto, 0);
+    if (Math.abs(asignado - importe) >= 0.01) {
+      return alert(`Lo repartido ($ ${formatNumber(asignado)}) tiene que dar igual al importe de la cuota ($ ${formatNumber(importe)}).`);
+    }
+  }
   const btn = document.getElementById("cu-submit-btn");
   btn.classList.add("loading");
   try {
-    await window.AppStorage.saveCuotaBbva(id, { importe, fecha_pago: fechaPago || null });
+    await window.AppStorage.saveCuotaBbva(id, { importe, fecha_pago: fechaPago || null, pagos });
     closeModal("modal-cuota");
     await loadState();
   } catch (e) {
@@ -2814,6 +2910,7 @@ function initEventListeners() {
   if (cuotaForm) cuotaForm.addEventListener("submit", e => { e.preventDefault(); saveCuota(document.getElementById("cu-fecha").value); });
   const cuImpaga = document.getElementById("cu-impaga-btn");
   if (cuImpaga) cuImpaga.addEventListener("click", () => saveCuota(null));
+  initRepartoCuota();
 
   const cajaChequesCard = document.getElementById("caja-cheques-card");
   if (cajaChequesCard) cajaChequesCard.addEventListener("click", () => switchTab("tab-cheques"));
@@ -2928,7 +3025,20 @@ function renderCaja() {
     }
   });
 
-  const availableCreditARS = Math.max(totalCreditARS - usedCreditARS, 0);
+  // Cuotas BBVA pagadas con plata de algún pozo: se descuentan del saldo de ese pozo (no es gasto de obra)
+  const cuotasPozo = cuotasPagosPorPozo();
+  const cuotasSociedad = cuotasPozo[SOCIEDAD] || 0;
+  const cuotasBbvaFondo = cuotasPozo[BBVA] || 0;
+  let cuotasSociosCaja = 0;
+  PARTNERS.forEach(p => {
+    if (!cuotasPozo[p]) return;
+    cuotasSociosCaja += cuotasPozo[p];
+    cajaARS -= cuotasPozo[p];
+    if (!byPartner[p]) byPartner[p] = { usd: 0, ars: 0 };
+    byPartner[p].ars -= cuotasPozo[p];
+  });
+
+  const availableCreditARS = Math.max(totalCreditARS - usedCreditARS - cuotasSociedad, 0);
 
   // Fondo Crédito BBVA
   let bbvaTotalARS = 0;
@@ -2948,7 +3058,22 @@ function renderCaja() {
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt('caja-bbva-total', `$ ${formatNumber(Math.round(bbvaTotalARS))} ARS`);
   setTxt('caja-bbva-used', `$ ${formatNumber(Math.round(bbvaUsedARS))} ARS`);
-  setTxt('caja-bbva-available', `$ ${formatNumber(Math.round(bbvaTotalARS - bbvaUsedARS))} ARS`);
+  setTxt('caja-bbva-available', `$ ${formatNumber(Math.round(bbvaTotalARS - bbvaUsedARS - cuotasBbvaFondo))} ARS`);
+  state.saldosPozo = { [SOCIEDAD]: availableCreditARS, [BBVA]: bbvaTotalARS - bbvaUsedARS - cuotasBbvaFondo };
+  PARTNERS.forEach(p => { state.saldosPozo[p] = byPartner[p] ? byPartner[p].ars : 0; });
+  setTxt('caja-bbva-cuotas', cuotasBbvaFondo ? `Ya descontado: $ ${formatNumber(Math.round(cuotasBbvaFondo))} de cuotas` : '');
+  setTxt('caja-credito-cuotas', cuotasSociedad ? `Ya descontado: $ ${formatNumber(Math.round(cuotasSociedad))} de cuotas` : '');
+  setTxt('caja-ars-cuotas', cuotasSociosCaja ? `Ya descontado: $ ${formatNumber(Math.round(cuotasSociosCaja))} de cuotas BBVA` : '');
+  const pozosEl = document.getElementById('caja-cuotas-pozos');
+  if (pozosEl) {
+    const filas = CUOTA_ORIGENES.filter(([o]) => cuotasPozo[o]).map(([o]) =>
+      `<span style="background:rgba(14,165,233,0.1); border:1px solid rgba(14,165,233,0.25); border-radius:8px; padding:3px 9px;">${cuotaOrigenLabel(o)}: <strong>$ ${formatNumber(Math.round(cuotasPozo[o]))}</strong></span>`);
+    const sinPozo = (state.cuotasBbva || []).filter(c => c.fecha_pago && !(c.pagos || []).length).length;
+    pozosEl.style.display = (filas.length || sinPozo) ? "" : "none";
+    pozosEl.innerHTML = `<div style="color:var(--text-muted); margin-bottom:6px;">💼 Pagos de cuotas por pozo <span style="font-size:0.72rem;">(descontados de cada saldo, no suman a la obra)</span></div>
+         <div style="display:flex; flex-wrap:wrap; gap:6px;">${filas.join("")}</div>
+         ${sinPozo ? `<div style="color:#facc15; margin-top:6px;">⚠ ${sinPozo} cuota${sinPozo === 1 ? "" : "s"} pagada${sinPozo === 1 ? "" : "s"} sin indicar el pozo</div>` : ""}`;
+  }
 
   // Pagos hechos con aportes directos de los socios + total gastado en obra
   let sociosPagadoARS = 0;
@@ -3211,9 +3336,11 @@ function shareWhatsAppSummary() {
     }
   });
 
-  const availableCreditARS = Math.max(totalCreditARS - usedCreditARS, 0);
-  const availableBbvaARS = Math.max(totalBbvaARS - usedBbvaARS, 0);
-  const totalCajaDisponibleARS = unassignedPartnersARS + availableCreditARS + availableBbvaARS;
+  const pozoCuotas = cuotasPagosPorPozo();
+  const cuotasSociosWa = PARTNERS.reduce((s, p) => s + (pozoCuotas[p] || 0), 0);
+  const availableCreditARS = Math.max(totalCreditARS - usedCreditARS - (pozoCuotas[SOCIEDAD] || 0), 0);
+  const availableBbvaARS = Math.max(totalBbvaARS - usedBbvaARS - (pozoCuotas[BBVA] || 0), 0);
+  const totalCajaDisponibleARS = unassignedPartnersARS - cuotasSociosWa + availableCreditARS + availableBbvaARS;
 
   const dateFormatted = new Date().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
@@ -3251,7 +3378,7 @@ function shareWhatsAppSummary() {
   text += `• Total Recaudado: *$${formatNumber(Math.round(totalARS))}*\n`;
   text += `• Total Pagos a Obra: *$${formatNumber(Math.round(totalPaidARS))}*\n`;
   text += `• Saldo Disponible en Caja: *$${formatNumber(Math.round(totalCajaDisponibleARS))}*\n`;
-  text += `  └ _(Crédito Sociedad: $${formatNumber(Math.round(availableCreditARS))} | BBVA: $${formatNumber(Math.round(availableBbvaARS))} | Caja Socios: $${formatNumber(Math.round(unassignedPartnersARS))})_\n`;
+  text += `  └ _(Crédito Sociedad: $${formatNumber(Math.round(availableCreditARS))} | BBVA: $${formatNumber(Math.round(availableBbvaARS))} | Caja Socios: $${formatNumber(Math.round(unassignedPartnersARS - cuotasSociosWa))})_\n`;
   text += `• Acumulado USD Ref.: *USD ${formatNumber(Math.round(totalUSD))}*\n\n`;
   text += `👥 *ESTADO POR SOCIO*\n\n`;
   text += `${partnerLines}`;
