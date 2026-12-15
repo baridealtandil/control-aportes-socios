@@ -1772,14 +1772,29 @@ async function saveCheque(event) {
 }
 
 // ================= CUOTAS DEL CRÉDITO BBVA =================
-// Estado de una cuota: pagada a término, pagada tarde, vencida sin pagar o por vencer
+// Pagos de una cuota (cada uno con origen, monto y fecha). Los viejos sin fecha toman la de la cuota.
+function cuotaPagos(c) {
+  return (c.pagos || []).map(p => ({ ...p, fecha: p.fecha || c.fecha_pago || null }));
+}
+// Cuánto se pagó de una cuota. Una cuota marcada pagada sin detalle de pozo cuenta como pagada completa.
+function cuotaPagado(c) {
+  const pz = c.pagos || [];
+  if (pz.length) return pz.reduce((s, p) => s + p.monto, 0);
+  return c.fecha_pago ? c.importe : 0;
+}
+// Estado: pagada a término (ok), pagada tarde, vencida (con o sin pago parcial) o por vencer
 function cuotaEstado(c) {
   if (c.fecha_pago) {
     const atraso = Math.round((Date.parse(c.fecha_pago) - Date.parse(c.vencimiento)) / 86400000);
     return atraso > 0 ? { tipo: "tarde", atraso } : { tipo: "ok", atraso: 0 };
   }
+  const pagado = cuotaPagado(c);
+  const falta = Math.max(c.importe - pagado, 0);
+  const parcial = pagado > 0;
   const dias = chequeDiasHasta(c.vencimiento);
-  return dias < 0 ? { tipo: "vencida", atraso: -dias } : { tipo: "pendiente", faltan: dias };
+  return dias < 0
+    ? { tipo: "vencida", atraso: -dias, pagado, falta, parcial }
+    : { tipo: "pendiente", faltan: dias, pagado, falta, parcial };
 }
 
 function cuotasResumen() {
@@ -1788,10 +1803,12 @@ function cuotasResumen() {
   (state.cuotasBbva || []).forEach(c => {
     const s = porSocio[c.socio] = porSocio[c.socio] || { total: 0, pagado: 0, deuda: 0, atrasadas: 0, maxAtraso: 0, tarde: 0 };
     const est = cuotaEstado(c);
+    const pg = cuotaPagado(c);
     s.total += c.importe; total += c.importe;
-    if (c.fecha_pago) { s.pagado += c.importe; pagado += c.importe; if (est.tipo === "tarde") s.tarde++; }
+    s.pagado += pg; pagado += pg;
+    if (est.tipo === "tarde") s.tarde++;
     if (est.tipo === "vencida") {
-      s.deuda += c.importe; deuda += c.importe; s.atrasadas++;
+      s.deuda += est.falta; deuda += est.falta; s.atrasadas++;
       s.maxAtraso = Math.max(s.maxAtraso, est.atraso);
     }
   });
@@ -1831,27 +1848,33 @@ function renderCuotas() {
     ok: "background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35);",
     tarde: "background:rgba(234,179,8,0.12); border:1px solid rgba(234,179,8,0.4);",
     vencida: "background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45);",
-    pendiente: "background:rgba(255,255,255,0.03); border:1px solid var(--border-color);"
+    pendiente: "background:rgba(255,255,255,0.03); border:1px solid var(--border-color);",
+    parcial: "background:rgba(249,115,22,0.12); border:1px solid rgba(249,115,22,0.45);"
   };
   grilla.innerHTML = numeros.map(n => {
     const delMes = PARTNERS.map(p => cuotas.find(c => c.numero === n && c.socio === p)).filter(Boolean);
     const venc = delMes[0].vencimiento;
     const totalMes = delMes.reduce((s, c) => s + c.importe, 0);
-    const pagadoMes = delMes.filter(c => c.fecha_pago).reduce((s, c) => s + c.importe, 0);
+    const pagadoMes = delMes.reduce((s, c) => s + cuotaPagado(c), 0);
     const celdas = delMes.map(c => {
       const est = cuotaEstado(c);
       let txt;
+      const dd = n => `${n} día${n === 1 ? "" : "s"}`;
       if (est.tipo === "ok") txt = `🟢 Pagó ${formatDate(c.fecha_pago)}`;
-      else if (est.tipo === "tarde") txt = `🟡 Pagó ${formatDate(c.fecha_pago)} · ${est.atraso} día${est.atraso === 1 ? "" : "s"} tarde`;
-      if (c.fecha_pago) {
-        const pz = (c.pagos || []);
-        txt += pz.length
-          ? `<div style="margin-top:2px;">💼 ${pz.map(p => pz.length > 1 ? `${cuotaOrigenLabel(p.origen)} ${fmt(p.monto)}` : cuotaOrigenLabel(p.origen)).join(" · ")}</div>`
-          : `<div style="margin-top:2px; color:#facc15;">💼 Falta indicar de qué pozo salió</div>`;
+      else if (est.tipo === "tarde") txt = `🟡 Pagó ${formatDate(c.fecha_pago)} · ${dd(est.atraso)} tarde`;
+      else if (est.tipo === "vencida") txt = est.parcial
+        ? `🔴 Pagó ${fmt(est.pagado)} · falta ${fmt(est.falta)} · ${dd(est.atraso)} de atraso`
+        : `🔴 Sin pagar · ${dd(est.atraso)} de atraso`;
+      else if (est.parcial) txt = `🟠 Pagó ${fmt(est.pagado)} · falta ${fmt(est.falta)} · ${est.faltan === 0 ? "vence hoy" : `vence en ${dd(est.faltan)}`}`;
+      else txt = est.faltan === 0 ? "⚪ Vence hoy" : `⚪ Faltan ${dd(est.faltan)}`;
+      const pz = cuotaPagos(c);
+      if (pz.length) {
+        txt += `<div style="margin-top:2px;">💼 ${pz.map(p => (pz.length > 1 || est.parcial) ? `${cuotaOrigenLabel(p.origen)} ${fmt(p.monto)}${pz.length > 1 && p.fecha ? ` (${formatDate(p.fecha).slice(0, 5)})` : ""}` : cuotaOrigenLabel(p.origen)).join(" · ")}</div>`;
+      } else if (c.fecha_pago) {
+        txt += `<div style="margin-top:2px; color:#facc15;">💼 Falta indicar de qué pozo salió</div>`;
       }
-      else if (est.tipo === "vencida") txt = `🔴 Sin pagar · ${est.atraso} día${est.atraso === 1 ? "" : "s"} de atraso`;
-      else txt = est.faltan === 0 ? "⚪ Vence hoy" : `⚪ Faltan ${est.faltan} día${est.faltan === 1 ? "" : "s"}`;
-      const click = isAdmin ? `onclick="editCuota('${c.id}')" style="cursor:pointer; ${colores[est.tipo]} border-radius:10px; padding:8px 10px;"` : `style="${colores[est.tipo]} border-radius:10px; padding:8px 10px;"`;
+      const color = colores[(est.tipo === "pendiente" && est.parcial) ? "parcial" : est.tipo];
+      const click = isAdmin ? `onclick="editCuota('${c.id}')" style="cursor:pointer; ${color} border-radius:10px; padding:8px 10px;"` : `style="${color} border-radius:10px; padding:8px 10px;"`;
       return `<div ${click}>
         <div style="display:flex; justify-content:space-between; gap:6px; font-size:0.85rem;"><strong>${c.socio}</strong><span style="font-family:'Outfit',sans-serif; font-weight:700;">${fmt(c.importe)}</span></div>
         <div style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">${txt}</div>
@@ -1867,33 +1890,70 @@ function renderCuotas() {
   }).join("");
 }
 
+// Cuota abierta en el modal: pagos ya registrados (se pueden quitar) antes de guardar
+let cuotaEdit = null;
+
 window.editCuota = function(id) {
   if (!window.AppStorage.isAdmin()) return;
   const c = (state.cuotasBbva || []).find(x => x.id === id);
   if (!c) return;
+  cuotaEdit = { c, lista: cuotaPagos(c) };
   document.getElementById("cu-id").value = c.id;
   document.getElementById("modal-cuota-title").textContent = `Cuota ${c.numero} · ${c.socio}`;
   document.getElementById("cu-info").textContent = `Vence el ${formatDate(c.vencimiento)}`;
   document.getElementById("cu-importe").value = c.importe;
-  document.getElementById("cu-fecha").value = c.fecha_pago || chequeHoyISO();
-  const cont = document.getElementById("cu-reparto");
-  const previos = {};
-  (c.pagos || []).forEach(p => { previos[p.origen] = (previos[p.origen] || 0) + p.monto; });
+  document.getElementById("cu-fecha").value = (c.fecha_pago && !(c.pagos || []).length) ? c.fecha_pago : chequeHoyISO();
   const saldos = state.saldosPozo || {};
-  cont.innerHTML = CUOTA_ORIGENES.map(([val, label]) => {
+  document.getElementById("cu-reparto").innerHTML = CUOTA_ORIGENES.map(([val, label]) => {
     let saldoHtml = "";
     if (val !== CUOTA_BOLSILLO && saldos[val] !== undefined) {
-      const saldo = saldos[val] + (c.fecha_pago ? (previos[val] || 0) : 0);
+      const saldo = saldos[val];
       saldoHtml = `<div class="cu-saldo" data-saldo="${saldo}" style="font-size:0.7rem; font-weight:400; margin-top:2px; color:${saldo > 0 ? "var(--text-muted)" : "#f87171"};">Saldo $ ${formatNumber(Math.round(saldo))}</div>`;
     }
     return `
     <div style="display:flex; gap:8px; align-items:center;">
       <button type="button" class="btn btn-secondary btn-small cu-fill" data-origen="${escapeAttr(val)}" style="flex:0 0 170px; justify-content:flex-start; text-align:left; white-space:normal; flex-direction:column; align-items:flex-start;">${label}${saldoHtml}</button>
-      <input type="number" class="text-input cu-monto" data-origen="${escapeAttr(val)}" min="0" step="any" placeholder="$ 0" style="flex:1; min-width:0;" value="${previos[val] || ""}">
+      <input type="number" class="text-input cu-monto" data-origen="${escapeAttr(val)}" min="0" step="any" placeholder="$ 0" style="flex:1; min-width:0;">
     </div>`;
   }).join("");
-  actualizarRepartoCuota();
+  renderCuotaPrevios();
   openModal("modal-cuota");
+};
+
+function cuotaListaTotal() {
+  return cuotaEdit ? cuotaEdit.lista.reduce((s, p) => s + p.monto, 0) : 0;
+}
+
+// Pagos ya registrados de la cuota abierta, con botón para quitar cada uno
+function renderCuotaPrevios() {
+  const el = document.getElementById("cu-previos");
+  if (!el || !cuotaEdit) return;
+  const { c, lista } = cuotaEdit;
+  const importe = parseFloat(document.getElementById("cu-importe").value) || 0;
+  const pagado = cuotaListaTotal();
+  const fmt = v => `$ ${formatNumber(Math.round(v))}`;
+  let html = "";
+  if (lista.length) {
+    html += lista.map((p, i) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 10px; background:rgba(255,255,255,0.04); border-radius:8px; font-size:0.82rem;">
+        <span>${p.fecha ? formatDate(p.fecha) : "—"} · ${cuotaOrigenLabel(p.origen)}</span>
+        <span style="display:flex; align-items:center; gap:8px;"><strong>${fmt(p.monto)}</strong><button type="button" class="btn btn-secondary btn-small" onclick="quitarPagoCuota(${i})" title="Quitar este pago">✕</button></span>
+      </div>`).join("");
+    const falta = importe - pagado;
+    html += `<div style="font-size:0.82rem; margin-top:4px; font-weight:600; color:${falta > 0.01 ? "#fb923c" : "#34d399"};">Pagado ${fmt(pagado)} de ${fmt(importe)}${falta > 0.01 ? ` · Falta ${fmt(falta)}` : " · ✅ Completa"}</div>`;
+  } else if (c.fecha_pago) {
+    html = `<div style="font-size:0.8rem; color:#facc15;">Figura pagada el ${formatDate(c.fecha_pago)} sin indicar de qué pozo salió. Cargalo abajo.</div>`;
+  } else {
+    html = `<div style="font-size:0.8rem; color:var(--text-muted);">Todavía no tiene pagos.</div>`;
+  }
+  el.innerHTML = html;
+  actualizarRepartoCuota();
+}
+
+window.quitarPagoCuota = function(i) {
+  if (!cuotaEdit) return;
+  cuotaEdit.lista.splice(i, 1);
+  renderCuotaPrevios();
 };
 
 // Pozos de donde puede salir la plata de una cuota BBVA
@@ -1914,14 +1974,21 @@ function repartoCuota() {
     .filter(p => p.monto > 0);
 }
 
+// Lo que falta pagar de la cuota abierta, sin contar el pago nuevo
+function cuotaFaltaPrevio() {
+  const importe = parseFloat(document.getElementById("cu-importe").value) || 0;
+  return Math.round((importe - cuotaListaTotal()) * 100) / 100;
+}
+
 function actualizarRepartoCuota() {
-  const total = parseFloat(document.getElementById("cu-importe").value) || 0;
+  const faltaPrevio = cuotaFaltaPrevio();
   const asignado = repartoCuota().reduce((s, p) => s + p.monto, 0);
-  const falta = Math.round((total - asignado) * 100) / 100;
+  const queda = Math.round((faltaPrevio - asignado) * 100) / 100;
   const el = document.getElementById("cu-asignado");
-  if (Math.abs(falta) < 0.01) { el.style.color = "#34d399"; el.textContent = `✅ Asignado $ ${formatNumber(Math.round(asignado))}`; }
-  else if (falta > 0) { el.style.color = "#facc15"; el.textContent = `Asignado $ ${formatNumber(Math.round(asignado))} · Falta $ ${formatNumber(falta)}`; }
-  else { el.style.color = "#f87171"; el.textContent = `Te pasaste $ ${formatNumber(-falta)}`; }
+  if (asignado === 0) { el.style.color = "var(--text-muted)"; el.textContent = faltaPrevio > 0.01 ? `Falta pagar $ ${formatNumber(faltaPrevio)}` : ""; }
+  else if (Math.abs(queda) < 0.01) { el.style.color = "#34d399"; el.textContent = `Este pago $ ${formatNumber(asignado)} · ✅ completa la cuota`; }
+  else if (queda > 0) { el.style.color = "#fb923c"; el.textContent = `Este pago $ ${formatNumber(asignado)} · pago parcial, quedan $ ${formatNumber(queda)}`; }
+  else { el.style.color = "#f87171"; el.textContent = `Te pasaste $ ${formatNumber(-queda)}`; }
   // Avisar si algún pozo no tiene saldo suficiente
   const cortos = repartoCuota().filter(p => {
     const sEl = document.querySelector(`#cu-reparto .cu-fill[data-origen="${CSS.escape(p.origen)}"] .cu-saldo`);
@@ -1934,12 +2001,12 @@ function initRepartoCuota() {
   const cont = document.getElementById("cu-reparto");
   if (!cont) return;
   cont.addEventListener("input", actualizarRepartoCuota);
-  document.getElementById("cu-importe").addEventListener("input", actualizarRepartoCuota);
+  document.getElementById("cu-importe").addEventListener("input", renderCuotaPrevios);
   cont.addEventListener("click", e => {
     const b = e.target.closest(".cu-fill");
     if (!b) return;
     const input = cont.querySelector(`.cu-monto[data-origen="${CSS.escape(b.dataset.origen)}"]`);
-    const total = parseFloat(document.getElementById("cu-importe").value) || 0;
+    const total = cuotaFaltaPrevio();
     const otros = repartoCuota().filter(p => p.origen !== b.dataset.origen).reduce((s, p) => s + p.monto, 0);
     const resto = Math.round((total - otros) * 100) / 100;
     input.value = resto > 0 ? resto : "";
@@ -1955,28 +2022,41 @@ function initRepartoCuota() {
 function cuotasPagosPorPozo() {
   const por = {};
   (state.cuotasBbva || []).forEach(c => {
-    if (!c.fecha_pago) return;
     (c.pagos || []).forEach(p => { por[p.origen] = (por[p.origen] || 0) + p.monto; });
   });
   return por;
 }
 
-async function saveCuota(fechaPago) {
-  const id = document.getElementById("cu-id").value;
+async function saveCuota(marcarSinPagar) {
+  if (!cuotaEdit) return;
+  const { c } = cuotaEdit;
   const importe = parseFloat(document.getElementById("cu-importe").value);
   if (!importe || importe <= 0) return alert("Ingresá un importe válido.");
-  const pagos = fechaPago ? repartoCuota() : [];
-  if (fechaPago) {
-    if (pagos.length === 0) return alert("Indicá de qué pozo salió la plata.");
-    const asignado = pagos.reduce((s, p) => s + p.monto, 0);
-    if (Math.abs(asignado - importe) >= 0.01) {
-      return alert(`Lo repartido ($ ${formatNumber(asignado)}) tiene que dar igual al importe de la cuota ($ ${formatNumber(importe)}).`);
+  let body;
+  if (marcarSinPagar) {
+    if (!confirm(`¿Dejar la cuota ${c.numero} de ${c.socio} sin pagar? Se borran todos sus pagos y la plata vuelve a su pozo.`)) return;
+    body = { importe, fecha_pago: null, pagos: [] };
+  } else {
+    const fecha = document.getElementById("cu-fecha").value;
+    const nuevos = repartoCuota();
+    if (nuevos.length && !fecha) return alert("Completá la fecha del pago.");
+    const lista = cuotaEdit.lista.concat(nuevos.map(p => ({ ...p, fecha })));
+    const total = lista.reduce((s, p) => s + p.monto, 0);
+    if (total > importe + 0.01) return alert(`Los pagos suman $ ${formatNumber(total)} y la cuota es de $ ${formatNumber(importe)}. Revisá los montos.`);
+    const cambioLista = nuevos.length > 0 || lista.length !== (c.pagos || []).length;
+    if (!cambioLista && importe === c.importe) return alert("Cargá el monto del pago en algún pozo.");
+    let fecha_pago = null;
+    if (lista.length && total >= importe - 0.01) {
+      fecha_pago = lista.map(p => p.fecha).filter(Boolean).sort().pop() || fecha || chequeHoyISO();
+    } else if (!lista.length && c.fecha_pago && !(c.pagos || []).length) {
+      fecha_pago = c.fecha_pago; // pagada antes sin detalle de pozo: se mantiene
     }
+    body = { importe, fecha_pago, pagos: lista.map(p => ({ origen: p.origen, monto: p.monto, fecha: p.fecha })) };
   }
   const btn = document.getElementById("cu-submit-btn");
   btn.classList.add("loading");
   try {
-    await window.AppStorage.saveCuotaBbva(id, { importe, fecha_pago: fechaPago || null, pagos });
+    await window.AppStorage.saveCuotaBbva(c.id, body);
     closeModal("modal-cuota");
     await loadState();
   } catch (e) {
@@ -2907,9 +2987,9 @@ function initEventListeners() {
   const cajaCuotasCard = document.getElementById("caja-cuotas-card");
   if (cajaCuotasCard) cajaCuotasCard.addEventListener("click", () => switchTab("tab-cuotas"));
   const cuotaForm = document.getElementById("cuota-form");
-  if (cuotaForm) cuotaForm.addEventListener("submit", e => { e.preventDefault(); saveCuota(document.getElementById("cu-fecha").value); });
+  if (cuotaForm) cuotaForm.addEventListener("submit", e => { e.preventDefault(); saveCuota(false); });
   const cuImpaga = document.getElementById("cu-impaga-btn");
-  if (cuImpaga) cuImpaga.addEventListener("click", () => saveCuota(null));
+  if (cuImpaga) cuImpaga.addEventListener("click", () => saveCuota(true));
   initRepartoCuota();
 
   const cajaChequesCard = document.getElementById("caja-cheques-card");
