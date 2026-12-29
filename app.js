@@ -2302,6 +2302,7 @@ async function saveTransaction(event) {
     if (id) {
       // Edición: único socio desde el campo readonly
       const partner = document.getElementById("tx-partner-edit").value;
+      if (!partner) throw new Error("Elegí de dónde salió el dinero.");
       const txData = {
         partner,
         currency,
@@ -2382,7 +2383,10 @@ window.editTransaction = function(id) {
   // Ocultar sección de creación múltiple y mostrar campo único de edición
   document.getElementById("tx-partners-group-create").classList.add("hidden");
   document.getElementById("tx-partners-group-edit").classList.remove("hidden");
-  document.getElementById("tx-partner-edit").value = tx.partner;
+  const origenSel = document.getElementById("tx-partner-edit");
+  // Si el movimiento tuviera un origen fuera de la lista, se agrega para no perderlo al guardar
+  if (!Array.from(origenSel.options).some(o => o.value === tx.partner)) origenSel.add(new Option(tx.partner, tx.partner));
+  origenSel.value = tx.partner;
 
   document.getElementById("tx-currency").value = tx.currency;
   document.getElementById("tx-amount").value = tx.amount;
